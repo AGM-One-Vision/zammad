@@ -195,44 +195,52 @@ notifications are switched off on purpose at the moment.
 
 ## When email stops working
 
-Email problems are the most frequent Zammad incident at AGM. The alarms above
-do not see them: the host and containers stay healthy while one mailbox fails.
-Most causes sit in Microsoft 365 (Entra ID), not in Zammad. Use this section to
-find which mailbox is failing, why, and who has to act.
+The alarms above do not see email problems: the host and containers stay
+healthy while one mailbox fails. Most causes sit in Microsoft 365 (Entra ID),
+not in Zammad. Use this section to find which mailbox is failing, why, and who
+has to act.
 
 ### How email flows
 
-- **Inbound.** Each Microsoft 365 mailbox is a Zammad email channel. The
-  `zammad-scheduler` container signs in to it over IMAP with OAuth (XOAUTH2)
-  about once a minute, reads the **Inbox** folder only and deletes each message
-  after import. A healthy mailbox therefore has an empty or near-empty Inbox; a
-  growing Inbox means the channel is stuck. Mail that Exchange puts in **Junk**
-  never becomes a ticket.
+- **Inbound.** Each Microsoft 365 mailbox is a Zammad channel of type
+  `Microsoft365::Account`. The `zammad-scheduler` container signs in to it over
+  IMAP with OAuth (XOAUTH2) about once a minute, reads the **Inbox** folder only
+  and deletes each message after import. A healthy mailbox therefore has an
+  empty or near-empty Inbox; a growing Inbox means the channel is stuck. Mail
+  that Exchange puts in **Junk** never becomes a ticket.
 - **Outbound.** An agent reply is sent over SMTP (`smtp.office365.com:587`,
-  OAuth) as the sending address of the ticket's group (**Manage → Groups**, field
-  "Email"). If that mailbox cannot sign in, every reply from those groups fails.
-- **Automated London Cab emails** (bad trip ratings, lateness alerts) are not
-  sent by Zammad. The London Cab app sends them through Mandrill
-  (`spf.mandrillapp.com` is in the sender domain's SPF record). They reach
-  Zammad as ordinary inbound mail in the `london.cab@sixt.com.eg` mailbox, where
-  trigger #27 "Bad Rating Routing" moves them to **LC Complaint**.
+  OAuth) as the group's **Sending Email Address** (**Manage → Groups**). If
+  that address's channel cannot sign in, or is disabled, every reply from those
+  groups fails.
+- **Automated London Cab emails** are not sent by Zammad. The London Cab app
+  sends them through Mandrill, and they reach Zammad as ordinary inbound mail:
+
+    | Stream | Sender shown | Arrives in | Ends up in |
+    |---|---|---|---|
+    | Bad trip ratings ("LC-Trip Bad Rate-…") | `info@londoncabegypt.com` | Channel 8 mostly, some through channel 5 | LC Complaint (trigger #27 "Bad Rating Routing"), a few in LC Emails |
+    | Lateness alerts ("Booking Lateness Trigger - …") | `alerts@londoncabegypt.com` | Channel 12 (`support@londoncabegypt.com`) | LC Internal Emails |
+
+    Mandrill uses its own bounce address as the envelope sender, so SPF is
+    checked against `mandrillapp.com`, and a `londoncabegypt.com` DKIM signature
+    makes DMARC pass. The `info@` and `alerts@` mailboxes and the domain's own
+    SPF record play no part in sending them.
 - **Agent notifications** are switched off on purpose. See
-  [Known gaps](reference.md#changes-outside-the-repo).
+  [Changes outside the repo](reference.md#changes-outside-the-repo).
 
 All Microsoft 365 channels use one Entra ID app registration, and Zammad keeps
 that app's client secret in **one** record shared by every channel. A problem
 with the app breaks all channels at once; a problem with one account breaks
 only that channel.
 
-| Channel | Mailbox | Group it feeds | State (2026-12-04) |
+| Channel | Mailbox | Group it feeds | Notes (2026-12-04) |
 |---|---|---|---|
-| 5 | `londoncab.complaints@aboughalymotors.com` | LC Complaint | Active |
-| 8 | `london.cab@sixt.com.eg` | LC Emails | Active. Also receives the automated bad-rating emails. |
-| 12 | `support@londoncabegypt.com` | LC Emails | Active, **failing** since 2026-12-01 (see [Incident history](#incident-history)). Sending address of LC Emails, LC Phone, LC Trip Rating, LC WhatsApp, LC Facebook and LC Instagram. |
-| 13 | `booking@londoncabegypt.com` | LC Emails | Active |
+| 5 | `londoncab.complaints@aboughalymotors.com` | LC Complaint | Sending address of LC Complaint. |
+| 8 | `london.cab@sixt.com.eg` | LC Emails | Receives most bad-rating emails. Sending address of LC Chat. |
+| 12 | `support@londoncabegypt.com` | LC Emails | Receives the lateness alerts. Sending address of LC Emails, LC Phone, LC Trip Rating, LC WhatsApp, LC Facebook and LC Instagram. |
+| 13 | `booking@londoncabegypt.com` | LC Emails | |
 | 6, 7 | `cd@` / `coaching.deduction@aboughalymotors.com` | Driver Coaching and Deduction | Disabled on 2026-10-11: the Entra accounts are disabled and the group is retired. |
-| 10, 11 | `drivers@` / `info@londoncabegypt.com` | LC Driver Support / LC Internal Emails | Disabled: they pointed at an old cPanel mail host that no longer answers. |
-| 1, 2 | (notification channels) | – | 1 disabled, 2 is a `sendmail` stand-in. See Known gaps. |
+| 10, 11 | `drivers@` / `info@londoncabegypt.com` | LC Driver Support / LC Internal Emails | Disabled: they pointed at an old cPanel mail host that no longer answers. **The active group LC Internal Emails still uses `info@` (channel 11) as its sending address**, so its replies cannot be sent (see the errors table). |
+| 1, 2 | (notification channels) | – | 1 disabled, 2 is a `sendmail` stand-in. |
 
 Check the live state before trusting this table: it changes.
 
@@ -240,10 +248,10 @@ Check the live state before trusting this table: it changes.
 
 | What | Gives you | Who grants it |
 |---|---|---|
-| Zammad **Admin** role on <https://helpdesk.agmegypt.com> | **Channels → Email** and **Channels → Microsoft 365** (status and last error per channel), **System → Monitoring**, re-authorising a channel | A Zammad admin (DTO) |
-| A Zammad API token with admin permissions (created under your profile → **Token Access** once you are an admin) | The API checks below | You, after you have the role |
+| Zammad **Admin** role on <https://helpdesk.agmegypt.com> | **Channels → Microsoft 365 IMAP Email** (status and last error per channel, re-authorising), **Channels → Email** (the non-Microsoft channels 10 and 11 only), **System → Monitoring** | A Zammad admin (DTO) |
+| A Zammad API token with admin permissions (your profile → **Token Access**, once you are an admin) | The API checks below | You, after you have the role |
 | Read access to the private repos `agm-infra-notes` (runbooks) and `agm-infrastructure` (Terraform) | Host runbooks, Terraform for the instance and alarms | DevOps |
-| AWS: CloudWatch read (dashboard, log groups `/aws/ec2/zammad-prod` and `/ssm/zammad-prod/maintenance`, alarms) and SSM Session Manager on the Zammad instance | Container logs, `docker ps`, restarts | DevOps, through a GLPI request |
+| AWS: CloudWatch read (dashboard, log groups `/aws/ec2/zammad-prod` and `/ssm/zammad-prod/maintenance`, alarms) and SSM Session Manager on the Zammad instance | Container logs, `docker ps`, rake tasks, restarts | DevOps, through a GLPI request |
 | Entra ID sign-in logs and Identity Protection (risky users) | The real reason behind an `AADSTS` error | Infrastructure team (Microsoft 365 admins). Usually you ask them through GLPI rather than hold this access yourself. |
 
 You never need a mailbox password except to re-authorise a channel, and then
@@ -252,8 +260,12 @@ chat or a ticket.
 
 ### Triage
 
-1. **Which channel?** Open **Channels → Microsoft 365** (or **Channels → Email**)
-   and read the status and last error of each channel, or call the API:
+The API examples use `$ZAMMAD_TOKEN` (your admin token). The API takes the
+ticket **id**, not the ticket number agents see: get it with
+`GET /api/v1/tickets/search?query=number:<number>` (field `id`).
+
+1. **Which channel?** Open **Channels → Microsoft 365 IMAP Email** and read the
+   status and last error of each channel, or call the API:
 
     ```sh
     curl -s -H "Authorization: Token token=$ZAMMAD_TOKEN" \
@@ -261,59 +273,110 @@ chat or a ticket.
     ```
 
     In `assets.Channel`, each channel has `status_in`, `status_out`,
-    `last_log_in`, `last_log_out` and `preferences.last_fetch`. A healthy
-    channel shows `ok` and a `last_fetch` within the last minute or two.
-    `GET /api/v1/monitoring/health_check` lists every failing channel in one
-    message.
+    `last_log_in`, `last_log_out` and `preferences.last_fetch`; the mailbox is
+    `options.inbound.options.user`. A healthy channel shows `ok` and a
+    `last_fetch` within the last minute or two.
+    `GET /api/v1/monitoring/health_check` shows that a channel fails (as
+    `Channel: Microsoft365::Account in/out`) but not which one, so use
+    `channels_email` to name it.
 2. **"Customers did not get our reply."** Open the ticket. A reply that failed
-   shows a delivery warning on the article. Over the API, read
+   shows a delivery warning on the article. Over the API,
    `GET /api/v1/ticket_articles/by_ticket/<ticket id>`: a failed article has
    `preferences.delivery_status = "fail"`, the error in
    `preferences.delivery_status_message` and `preferences.delivery_retry = 4`.
    Zammad tries 4 times and then **gives up: it does not resend after the
-   mailbox is fixed.** List every failed reply (for example all agent `email`
-   articles with `delivery_status = "fail"` since the outage started) and give
-   the list to the team lead so agents resend them.
+   mailbox is fixed.** Agents must resend, so build the list of failed replies:
+   `delivery_status` is not searchable, so walk the tickets of **every group
+   that sends from the failing address** (see the channel table), for example:
+
+    ```python
+    import json, os, urllib.parse, urllib.request
+    BASE = "https://helpdesk.agmegypt.com/api/v1/"
+    HDR = {"Authorization": "Token token=" + os.environ["ZAMMAD_TOKEN"]}
+    def get(path):
+        return json.loads(urllib.request.urlopen(urllib.request.Request(BASE + path, headers=HDR)).read())
+    SINCE, GROUP_IDS = "2026-12-01", [3, 5, 6, 7, 8, 9]   # outage start, groups using the address
+    for gid in GROUP_IDS:
+        page = 1
+        while True:
+            q = urllib.parse.quote(f"group.id:{gid} AND updated_at:>={SINCE}")
+            tickets = get(f"tickets/search?query={q}&limit=200&page={page}&expand=true")
+            for t in tickets:
+                for a in get(f"ticket_articles/by_ticket/{t['id']}"):
+                    p = a.get("preferences") or {}
+                    if a["sender"] == "Agent" and a["type"] == "email" and p.get("delivery_status") == "fail" and a["created_at"] >= SINCE:
+                        print(t["number"], a["created_at"], a["to"], t["state"])
+            if len(tickets) < 200:
+                break
+            page += 1
+    ```
+
+    Also search for replies that never reached the mail queue: a **System
+    note** `Unable to send email to '…': Channel defined for email address id
+    '<n>' is not active!` (search `article.body:"is not active"`). These have
+    no `delivery_status`.
 3. **"Emails are not arriving."** Check `status_in` of the channel for that
-   address. If all channels are `ok`, the mail probably never reached the
-   Inbox: ask the Infrastructure team to run an Exchange message trace and to
-   check the mailbox's Junk folder. Domains that keep landing in Junk can be
-   added to the trusted list.
+   address. If all channels are `ok`:
+    - Check `health_check` for "emails that could not be processed: N". Zammad
+      removes such mail from the Inbox but creates no ticket; it keeps it in the
+      `failed_emails` table. Over SSM on the instance:
+      `docker exec zammad-zammad-railsserver-1 bundle exec rake zammad:email_parser:failed_email:export_all`
+      writes them as `.eml` files under `/opt/zammad/tmp/failed-email-<uuid>/`
+      in the container, and `…:failed_email:reprocess_all` tries to import them
+      again.
+    - Otherwise the mail probably never reached the Inbox: ask the
+      Infrastructure team for an Exchange message trace and to check the
+      mailbox's Junk folder. Domains that keep landing in Junk can be added to
+      the trusted list.
 4. **Which mailbox did a ticket come in through?** `GET /api/v1/tickets/<id>`
    returns `preferences.channel_id`.
-5. **"Bad ratings (or other automated emails) stopped."** Count the tickets
-   per day, for example a search for `title:"Bad Rate"`. If they stop at a
-   point in time while channel 8 is `ok`, and the people on the emails' own
-   To list did not get them either, the sender stopped, not Zammad. See
-   [Mandrill](#mandrill).
+5. **"Bad ratings or lateness alerts stopped."** Count the tickets per day
+   (search `title:"Bad Rate"` or `title:"Lateness Trigger"`). Then check the
+   channel that **receives that stream** (channel 8 for bad ratings, channel 12
+   for lateness alerts, see the table in [How email flows](#how-email-flows)).
+   If that channel is `ok` and the people on the emails' own To list did not
+   get them either, the sender stopped, not Zammad. See [Mandrill](#mandrill).
+6. **Every active group has a working sending address.** For each active group
+   in `GET /api/v1/groups`, its `email_address_id` must point to an email
+   address whose channel is active (`assets.EmailAddress` and
+   `assets.Channel` in `channels_email`). A group without one returns HTTP 500
+   on reply; a group whose address points to a disabled channel produces the
+   "is not active" system note.
 
 ### Errors and what to do
 
 | Error in `last_log_in` / `last_log_out` or on an article | Meaning | Who acts | Then |
 |---|---|---|---|
 | `AADSTS7000222` (client secret keys are expired) on **every** channel | The app registration's client secret expired. | Infrastructure team creates a new secret (ask for a long validity). | Paste the new secret **value** (not its ID) once, in the Microsoft 365 app settings in Zammad: it is shared by all channels. |
-| `AADSTS53011` (user blocked due to risk) | Entra ID Protection flagged the account as risky (for example after a password-spray attack) and blocks its sign-ins. | Infrastructure team: **Risky users** → reset the password, revoke sessions, then confirm safe or dismiss the risk. | [Re-authorise the channel](#re-authorise-a-microsoft-365-channel). |
-| `AADSTS50076` (you must use multi-factor authentication) | A Conditional Access or risk policy now asks this account for MFA, which a background service cannot do. | Infrastructure team: find the policy in the sign-in log and exclude the service mailbox, or fix the risk. | If the error changes to `AADSTS53011`, the account is risk-blocked: see that row. |
-| `AADSTS50173` or `invalid_grant` after a password reset | The stored sign-in (refresh token) was revoked. | You (Zammad admin). | Re-authorise the channel. |
-| `AADSTS50057` (user account is disabled) | The mailbox's Entra account is disabled. | Business owner decides: re-enable it, or retire the mailbox. | If retired, disable the channel so it stops failing. |
-| `Smtp: Connection reset by peer - 'smtp.office365.com'` on a single article | Short network or Microsoft-side failure. | Nobody, if it is isolated. | Check the article reached `delivery_status` other than `fail`; resend if it did not. |
+| `AADSTS53011` (user blocked due to risk) | Entra ID Protection rates the account as risky and blocks its sign-ins. | Infrastructure team: remediate the risk in **Identity Protection → Risky users** (secure the account, then confirm or dismiss the risk). | [Re-authorise the channel](#re-authorise-a-microsoft-365-channel). |
+| `AADSTS50076` (you must use multi-factor authentication) | A sign-in policy now asks this account for MFA, which a background service cannot do. Often raised by an Identity Protection risk policy. | Infrastructure team: read the sign-in log and remediate the cause; if it is risk, treat it as `AADSTS53011`. | Re-authorise the channel if the account's sessions were revoked. |
+| `AADSTS50173` (the grant has expired because it was revoked), for example after a password reset | The stored sign-in (refresh token) is no longer valid. | You (Zammad admin). | Re-authorise the channel. |
+| `AADSTS50057` (user account is disabled) | The mailbox's Entra account is disabled. | Business owner decides: re-enable it, or retire the mailbox. | If retired, disable the channel and move any group that sends from it to another address. |
+| System note `Channel defined for email address id '<n>' is not active!` | The group's sending address belongs to a disabled channel. The reply was not sent. | Zammad admin. | Point the group's **Sending Email Address** at an active address, then resend. |
+| `No email address found for group` (HTTP 500 when an agent replies) | The group has no sending address. | Zammad admin. | Set **Manage → Groups → Sending Email Address** for that group. |
+| `Smtp: Connection reset by peer - 'smtp.office365.com'` on a single article | Short network or Microsoft-side failure. | Nobody, if it is isolated. | If the article ended as `fail`, resend it. |
 | `Net::OpenTimeout` to the old cPanel host | A channel still points at the retired mail host. | Zammad admin. | Keep it disabled, or move the mailbox to Microsoft 365. |
-| `No email address found for group` (HTTP 500 when an agent replies) | The group has no sending address. | Zammad admin. | Set **Manage → Groups → Email** for that group. |
+
+Most `AADSTS` errors arrive wrapped as `invalid_grant` or `invalid_request`:
+read the `AADSTS` code, not the wrapper.
+
+TODO(owner): the current client secret has an expiry date (recorded in the
+internal notes) and no alert before it expires. Add a reminder or alarm.
 
 ### Re-authorise a Microsoft 365 channel
 
-Needed after a password reset, a revoked session, or a risk block is cleared.
+Needed after a password reset, revoked sessions, or a cleared risk block.
 
 1. Get the mailbox password from the Infrastructure team, directly.
-2. Sign in to Zammad as an admin, open **Channels → Microsoft 365** and
-   re-authenticate the channel (it opens
+2. Sign in to Zammad as an admin, open **Channels → Microsoft 365 IMAP Email**
+   and re-authenticate the channel (it opens
    `/api/v1/external_credentials/microsoft365/link_account?channel_id=<id>`).
    Sign in to Microsoft **as the mailbox**, not as yourself.
 3. The wizard then asks three things. Answer carefully:
-    - **Destination group:** keep the group the channel already feeds.
-    - **Sending address:** it offers "Change to <the mailbox address>". **Do
-      not accept** unless you mean it: it changes the outbound sender of the
-      whole group (for example LC Emails would stop sending as
+    - **Destination Group:** keep the group the channel already feeds.
+    - **Sending address:** it offers **"Change to channel email address"**.
+      **Do not accept** unless you mean it: it changes the sending address of
+      the whole group (for example LC Emails would stop sending as
       `support@londoncabegypt.com`).
     - **Archive emails:** choose **Skip**. Archiving imports the old mail as
       closed tickets without notifications.
@@ -321,14 +384,14 @@ Needed after a password reset, a revoked session, or a risk block is cleared.
    batches of about 100 messages with a few minutes between them.
 5. If the team forwarded stuck emails by hand during the outage, the originals
    now arrive as duplicates: merge them into the forwarded tickets.
-6. Send the team lead the list of replies that failed during the outage (see
-   [Triage](#triage), step 2).
+6. Build the list of replies that failed during the outage ([Triage](#triage),
+   step 2) and give it to the team lead to resend.
 
 ### Mandrill
 
-Mandrill (Mailchimp Transactional) sends the London Cab app's automated
-emails and emails from other AGM systems (Master Data notifications, the
-E-Invoice Gateway). It is not part of Zammad and Zammad cannot see its state.
+Mandrill (Mailchimp Transactional) sends the London Cab app's automated emails
+and emails from other AGM systems (Master Data notifications, the E-Invoice
+Gateway). It is not part of Zammad and Zammad cannot see its state.
 
 - When the account runs out of credits, sending stops. It has happened as an
   abrupt stop (2026-09-17) and as a tail-off to zero over a few days
@@ -338,28 +401,26 @@ E-Invoice Gateway). It is not part of Zammad and Zammad cannot see its state.
   deliver it. A `250` is not proof of delivery.
 - After credits are added, check that the hourly sending limit is back to
   normal, or the emails only trickle.
-
-The automated London Cab emails show `info@londoncabegypt.com` as the sender,
-but they are not sent from that mailbox: the London Cab app hands them to
-Mandrill. Mandrill uses its own bounce address as the envelope sender, so SPF
-is checked against `mandrillapp.com`, and its `londoncabegypt.com` DKIM
-signature makes DMARC pass. When these emails stop, look at Mandrill and the
-app, not at the `info@` mailbox or the domain's SPF record.
+- When these emails stop, look at Mandrill and the London Cab app, not at the
+  `info@` / `alerts@` mailboxes or the domain's SPF record.
 
 TODO(owner): who owns the Mandrill account and its billing, and is there a
 low-credit alert?
 
 ### Incident history
 
+Details of each incident (accounts, sign-in logs) are kept in the internal
+ops notes, not in this public repo.
+
 | Dates | What users saw | Cause | Fix |
 |---|---|---|---|
 | 2026-09-17 → 2026-09-20 | Bad-rating and lateness emails stopped. | Mandrill out of credits. | Credits bought. |
 | 2026-09-28 → 2026-10-04 | Same, tailing off. | Mandrill account (credits or hourly limit). | Not recorded. |
-| 2026-10-11 | No outbound email; inbound queued. | App client secret expired (`AADSTS7000222`). | New secret (2-year validity), pasted once. |
-| 2026-11-03 → 2026-11-04 | No email collected from `london.cab@`; bad ratings missing. | Account blocked by Entra ID Protection (`AADSTS53011`). | Password reset and risk remediated; channel 8 re-authorised; 257 emails imported; duplicates merged. |
-| 2026-11-08 | "Zammad does not receive external email". | Not an outage: genuine mail was landing in the mailbox's Junk folder. | Sender domains added to the trusted list. |
-| 2026-11-30 → open | Bad-rating and lateness emails missing in Zammad and in recipients' inboxes (last ones 2026-11-30). | Mandrill-sent mail stopped; Master Data and E-Invoice Gateway emails stopped at the same time. | Open. |
-| 2026-12-01 → open | Agent replies not reaching customers; no mail collected from `support@`. | `support@` sign-in refused: first MFA required (`AADSTS50076`), then risk-blocked (`AADSTS53011`). | Open: Infrastructure team to remediate, then re-authorise channel 12 and resend failed replies. |
+| 2026-10-11 | No outbound email; inbound queued. | App client secret expired (`AADSTS7000222`). | New secret, pasted once. |
+| 2026-11-03 → 2026-11-04 | One mailbox stopped importing; bad ratings missing. | Account blocked by Entra ID Protection (`AADSTS53011`). | Risk remediated, channel re-authorised, backlog imported, duplicates merged. |
+| 2026-11-08 | "Zammad does not receive external email". | Not an outage: genuine mail was landing in a mailbox's Junk folder. | Sender domains added to the trusted list. |
+| 2026-11-30 → open | Bad-rating emails stopped (last one 2026-11-30 09:44 UTC) in Zammad and in recipients' inboxes. Lateness alerts stopped in Zammad at 15:07 UTC; their receiving channel stopped importing later that day, so Zammad alone cannot show whether they were still sent. | Mandrill-sent mail stopped; Master Data and E-Invoice Gateway emails stopped at the same time. | Open. |
+| 2026-11-30 → open | Agent replies from the six groups that share one sending address not reaching customers (first failure 2026-12-01 09:05 UTC); that mailbox stopped importing on 2026-11-30. | The account's sign-in is refused (`AADSTS50076`, then `AADSTS53011`). | Open: Infrastructure team to remediate, then re-authorise the channel and resend the failed replies. |
 
 ## Upgrading
 
